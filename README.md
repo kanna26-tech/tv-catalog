@@ -49,6 +49,12 @@ The app builds its IMDb links from the templates in its own `src/config.js`.
 `search.json` lists movies and then shows, each in the same order as their pages, so the n-th movie
 in it (from 0) is on page `floor(n / page_size) + 1`. Keep that ordering if you change the export.
 
+## Test build
+
+**Actions > Daily catalog > Run workflow** with **subset** ticked publishes only about 1,400 movies and
+370 shows, which is much quicker. Run it again without the tick for the full catalog; TMDB data
+already fetched is kept.
+
 ## Tuning
 
 Edit the flags in `.github/workflows/daily.yml`:

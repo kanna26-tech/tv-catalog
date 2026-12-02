@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "17 8 * * *"   # every day at 08:17 UTC
   workflow_dispatch:        # lets you run it by hand from the Actions tab
+    inputs:
+      subset:
+        description: "Test build: only the most voted titles (the next daily run is full again)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +47,10 @@ jobs:
           restore-keys: catalog-
 
       - name: Load IMDb datasets
-        run: python tv_catalog.py imdb --movie-min-votes 1000 --show-min-votes 2000 --credits
+        env:
+          MOVIE_MIN_VOTES: ${{ inputs.subset && '200000' || '1000' }}
+          SHOW_MIN_VOTES: ${{ inputs.subset && '100000' || '2000' }}
+        run: python tv_catalog.py imdb --movie-min-votes "$MOVIE_MIN_VOTES" --show-min-votes "$SHOW_MIN_VOTES" --credits
 
       - name: Add posters and episode details from TMDB
         env:
