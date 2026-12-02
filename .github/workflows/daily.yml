@@ -6,7 +6,7 @@ on:
   workflow_dispatch:        # lets you run it by hand from the Actions tab
     inputs:
       subset:
-        description: "Test build: only the most voted titles (the next daily run is full again)"
+        description: "Test build: movies from the last 60 days and shows aired in the last 30"
         type: boolean
         default: false
 
@@ -46,11 +46,19 @@ jobs:
           key: catalog-${{ github.run_id }}
           restore-keys: catalog-
 
+      - name: List recent titles (test build only)
+        if: inputs.subset
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: python tv_catalog.py recent --movie-days 60 --show-days 30
+
       - name: Load IMDb datasets
         env:
-          MOVIE_MIN_VOTES: ${{ inputs.subset && '200000' || '1000' }}
-          SHOW_MIN_VOTES: ${{ inputs.subset && '100000' || '2000' }}
-        run: python tv_catalog.py imdb --movie-min-votes "$MOVIE_MIN_VOTES" --show-min-votes "$SHOW_MIN_VOTES" --credits
+          ONLY_IDS: ${{ inputs.subset && '--only-ids data/recent_ids.txt' || '' }}
+        # A test build drops the vote thresholds so that brand-new releases are included.
+        run: |
+          if [ -n "$ONLY_IDS" ]; then VOTES="--movie-min-votes 50 --show-min-votes 50"; else VOTES="--movie-min-votes 1000 --show-min-votes 2000"; fi
+          python tv_catalog.py imdb $VOTES --credits $ONLY_IDS
 
       - name: Add posters and episode details from TMDB
         env:

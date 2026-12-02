@@ -9,6 +9,7 @@ Sources
   release and air dates, networks. IMDb's datasets contain no images or plots.
 
 Commands
+  python tv_catalog.py recent [--movie-days 60] [--show-days 30]   needs TMDB_TOKEN
   python tv_catalog.py imdb   [--movie-min-votes 1000] [--show-min-votes 2000] [--credits]
   python tv_catalog.py tmdb   [--workers 8] [--max-minutes 240]   needs TMDB_TOKEN or TMDB_API_KEY
   python tv_catalog.py export [--out site] [--page-size 500]
@@ -27,7 +28,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
 from pathlib import Path
 
@@ -181,6 +182,8 @@ def cmd_imdb(a):
     titles = titles[(is_movie & (titles.numVotes >= a.movie_min_votes)) |
                     (~is_movie & (titles.numVotes >= a.show_min_votes))].copy()
     titles["kind"] = titles.titleType.map(lambda t: "movie" if t in movie_types else "show")
+    if a.only_ids:
+        titles = titles[titles.tconst.isin(set(Path(a.only_ids).read_text().split()))].copy()
     show_ids = set(titles.loc[titles.kind == "show", "tconst"])
 
     print("reading episodes", flush=True)
@@ -384,6 +387,45 @@ def cmd_tmdb(a):
     con.close()
 
 
+# -------------------------------------------------------------- recent step
+def discover(kind, **filters):
+    """TMDB ids of every title matching the filters (TMDB serves at most 500 pages)."""
+    ids, page, pages = [], 1, 1
+    while page <= min(pages, 500):
+        found = tmdb_get(f"/discover/{kind}", page=page, **filters) or {}
+        ids += [hit["id"] for hit in found.get("results", [])]
+        pages = found.get("total_pages", 0)
+        page += 1
+    return ids
+
+
+def cmd_recent(a):
+    """List the IMDb ids of recent movies and recently aired shows, for a small test catalog."""
+    if not (os.environ.get("TMDB_TOKEN") or os.environ.get("TMDB_API_KEY")):
+        raise SystemExit("Set TMDB_TOKEN (v4 read access token) or TMDB_API_KEY.")
+    today = date.fromisoformat(a.today) if a.today else date.today()
+
+    def since(days):
+        return (today - timedelta(days=days)).isoformat()
+
+    try:
+        movies = discover("movie", **{"primary_release_date.gte": since(a.movie_days),
+                                      "primary_release_date.lte": today.isoformat()})
+        shows = discover("tv", **{"air_date.gte": since(a.show_days), "air_date.lte": today.isoformat()})
+        paths = [f"/movie/{i}/external_ids" for i in movies] + [f"/tv/{i}/external_ids" for i in shows]
+        with ThreadPoolExecutor(a.workers) as ex:
+            found = ex.map(lambda path: (tmdb_get(path) or {}).get("imdb_id"), paths)
+            ids = sorted({i for i in found if i})
+    except TmdbAuthError as e:
+        raise SystemExit(str(e))
+    if not ids:
+        raise SystemExit("recent: TMDB returned no titles")
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(ids) + "\n")
+    print(f"recent: {len(movies):,} movies and {len(shows):,} shows on TMDB, {len(ids):,} IMDb ids -> {out}")
+
+
 # -------------------------------------------------------------- export step
 def img(path, size):
     return f"{TMDB_IMG}{size}{path}" if path else None
@@ -484,7 +526,16 @@ def main():
     s.add_argument("--include-adult", action="store_true")
     s.add_argument("--credits", action="store_true", help="add directors, writers and top cast")
     s.add_argument("--cast-size", type=int, default=5)
+    s.add_argument("--only-ids", help="file of IMDb ids to limit the catalog to")
     s.set_defaults(func=cmd_imdb)
+
+    s = sub.add_parser("recent", help="list ids of recent titles, for a test catalog")
+    s.add_argument("--movie-days", type=int, default=60)
+    s.add_argument("--show-days", type=int, default=30)
+    s.add_argument("--workers", type=int, default=8)
+    s.add_argument("--out", default="data/recent_ids.txt")
+    s.add_argument("--today", help="YYYY-MM-DD (defaults to today)")
+    s.set_defaults(func=cmd_recent)
 
     s = sub.add_parser("tmdb", help="add posters, plots, dates and episode details from TMDB")
     s.add_argument("--workers", type=int, default=8)

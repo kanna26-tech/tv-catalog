@@ -45,7 +45,7 @@ def db_run(sql):
 
 
 IMDB_ARGS = Namespace(movie_types="movie", show_types="tvSeries,tvMiniSeries", include_adult=False,
-                      movie_min_votes=1000, show_min_votes=2000, credits=False, cast_size=5)
+                      movie_min_votes=1000, show_min_votes=2000, credits=False, cast_size=5, only_ids=None)
 
 
 class CatalogTest(unittest.TestCase):
@@ -140,6 +140,35 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(read("movies/1.json")[0]["poster"], "https://image.tmdb.org/t/p/w342/p.jpg")
         ep = read("episodes/tt4.json")["seasons"][0]["episodes"][0]
         self.assertEqual((ep["title"], ep["still"]), ("Pilot", "https://image.tmdb.org/t/p/w300/s.jpg"))
+
+    def test_recent_lists_imdb_ids_for_both_date_windows(self):
+        asked = {}
+
+        def fake(path, **params):
+            if path.startswith("/discover/"):
+                asked[path] = params
+                page = params["page"]
+                ids = {"/discover/movie": [[1], [2]], "/discover/tv": [[9]]}[path]
+                return {"total_pages": len(ids), "results": [{"id": i} for i in ids[page - 1]]}
+            return {"/movie/1/external_ids": {"imdb_id": "tt1"}, "/movie/2/external_ids": {"imdb_id": None},
+                    "/tv/9/external_ids": {"imdb_id": "tt4"}}[path]
+
+        out = tc.DATA / "ids.txt"
+        args = Namespace(movie_days=60, show_days=30, workers=2, out=str(out), today="2026-12-03")
+        with mock.patch.dict(os.environ, {"TMDB_TOKEN": "t"}), mock.patch.object(tc, "tmdb_get", fake):
+            tc.cmd_recent(args)
+        self.assertEqual(out.read_text().split(), ["tt1", "tt4"])
+        movie, show = asked["/discover/movie"], asked["/discover/tv"]
+        self.assertEqual((movie["primary_release_date.gte"], movie["primary_release_date.lte"]),
+                         ("2026-10-04", "2026-12-03"))
+        self.assertEqual((show["air_date.gte"], show["air_date.lte"]), ("2026-11-03", "2026-12-03"))
+
+    def test_imdb_can_be_limited_to_listed_ids(self):
+        datasets()
+        ids = tc.DATA / "ids.txt"
+        ids.write_text("tt1\ntt4\n")
+        tc.cmd_imdb(Namespace(**{**vars(IMDB_ARGS), "only_ids": str(ids)}))
+        self.assertEqual([r[0] for r in self.export()("search.json")], ["tt1", "tt4"])
 
 
 if __name__ == "__main__":

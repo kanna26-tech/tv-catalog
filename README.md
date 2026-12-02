@@ -51,9 +51,9 @@ in it (from 0) is on page `floor(n / page_size) + 1`. Keep that ordering if you 
 
 ## Test build
 
-**Actions > Daily catalog > Run workflow** with **subset** ticked publishes only about 1,400 movies and
-370 shows, which is much quicker. Run it again without the tick for the full catalog; TMDB data
-already fetched is kept.
+**Actions > Daily catalog > Run workflow** with **subset** ticked publishes only movies released in the
+last 60 days and shows that aired an episode in the last 30 (at least 50 IMDb votes). The next daily
+run is the full catalog again, and TMDB data already fetched is kept.
 
 ## Tuning
 
