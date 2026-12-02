@@ -1,0 +1,80 @@
+name: Daily catalog
+
+on:
+  schedule:
+    - cron: "17 8 * * *"   # every day at 08:17 UTC
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write            # used by the keep-alive step
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Test
+        run: python -m unittest discover -s tests
+
+      # The SQLite database is the script's memory between runs, so TMDB
+      # only gets asked about new titles and shows that are still airing.
+      - name: Restore catalog database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/catalog.sqlite
+          key: catalog-${{ github.run_id }}
+          restore-keys: catalog-
+
+      - name: Load IMDb datasets
+        run: python tv_catalog.py imdb --movie-min-votes 1000 --show-min-votes 2000 --credits
+
+      - name: Add posters and episode details from TMDB
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: python tv_catalog.py tmdb --workers 8 --max-minutes 200
+
+      - name: Save catalog database
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/catalog.sqlite
+          key: catalog-${{ github.run_id }}
+
+      - name: Export JSON
+        run: python tv_catalog.py export --out site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      # GitHub pauses scheduled workflows after 60 days without repo activity.
+      - name: Keep the daily schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable daily.yml --repo "$GITHUB_REPOSITORY"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
